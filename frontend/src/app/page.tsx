@@ -2,6 +2,12 @@
 
 import { useState, useEffect, useMemo } from 'react';
 
+interface UserSession {
+  id: string;
+  email: string;
+  role: 'buyer' | 'recycler';
+}
+
 interface ComponentItem {
   id: string;
   component_category: string;
@@ -9,6 +15,7 @@ interface ComponentItem {
   model: string;
   device_type: string;
   condition?: string;
+  facility_name?: string;
   status: string;
   specifications: Record<string, string | number>;
 }
@@ -23,6 +30,7 @@ interface ClaimedItem {
   brand: string;
   model: string;
   device_type: string;
+  facility_name?: string;
 }
 
 interface DraftPart {
@@ -33,11 +41,15 @@ interface DraftPart {
   specVal2: string;
 }
 
-const API_BASE = 'http://localhost:5000/api';
-const DEMO_BUYER_ID = 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11';
-const DEMO_RECYCLER_ID = 'b1eebc99-9c0b-4ef8-bb6d-6bb9bd380a00';
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 
-/* Forest PCB & Gold Contact Hardware Schematics */
+const FACILITIES = [
+  'Greater Noida Sector-62 Municipal E-Waste Hub',
+  'Noida Sector-18 Depot & Disassembly Center',
+  'Ghaziabad Indirapuram Collection Facility',
+  'Bennett University Campus Drop-Off Node',
+];
+
 function HardwareSchematic({ category }: { category: string }) {
   const cat = category.toUpperCase();
 
@@ -88,10 +100,8 @@ function HardwareSchematic({ category }: { category: string }) {
       <svg viewBox="0 0 220 72" className="w-full h-16" fill="none">
         <rect x="66" y="12" width="88" height="48" rx="2" fill="#1A3A2F" />
         <rect x="82" y="22" width="38" height="28" rx="1" fill="#122921" stroke="#34D399" />
-        {/* U.FL Gold Antenna Coax Ports */}
         <circle cx="138" cy="24" r="4" fill="#D99B26" />
         <circle cx="138" cy="48" r="4" fill="#D99B26" />
-        {/* M.2 E-Key Gold Pins */}
         {Array.from({ length: 12 }).map((_, i) => (
           <rect key={i} x="60" y={18 + i * 3} width="6" height="1.6" fill="#D99B26" />
         ))}
@@ -102,9 +112,7 @@ function HardwareSchematic({ category }: { category: string }) {
   if (cat.includes('COOL') || cat.includes('FAN')) {
     return (
       <svg viewBox="0 0 220 72" className="w-full h-16" fill="none">
-        {/* Copper Heatpipe */}
         <rect x="24" y="31" width="172" height="10" rx="2" fill="#D97706" fillOpacity="0.85" />
-        {/* Turbine Shroud */}
         <circle cx="110" cy="36" r="26" fill="#1A3A2F" stroke="#2D5A4A" strokeWidth="2" />
         <circle cx="110" cy="36" r="18" fill="#122921" stroke="#34D399" strokeWidth="1" />
         <circle cx="110" cy="36" r="6" fill="#D99B26" />
@@ -127,6 +135,14 @@ function HardwareSchematic({ category }: { category: string }) {
 }
 
 export default function ReclaimShowcase() {
+  const [user, setUser] = useState<UserSession | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authRole, setAuthRole] = useState<'buyer' | 'recycler'>('buyer');
+  const [authBusy, setAuthBusy] = useState(false);
+
   const [mode, setMode] = useState<'browse' | 'reserved' | 'intake'>('browse');
   const [components, setComponents] = useState<ComponentItem[]>([]);
   const [myClaims, setMyClaims] = useState<ClaimedItem[]>([]);
@@ -146,48 +162,130 @@ export default function ReclaimShowcase() {
   const [brand, setBrand] = useState('');
   const [model, setModel] = useState('');
   const [condition, setCondition] = useState('Chassis Damaged / Board Tested');
+  const [facilityName, setFacilityName] = useState(FACILITIES[0]);
   const [draftParts, setDraftParts] = useState<DraftPart[]>([
     { category: 'RAM', specKey1: 'capacity', specVal1: '16GB', specKey2: 'type', specVal2: 'DDR4' },
     { category: 'SSD', specKey1: 'capacity', specVal1: '512GB', specKey2: 'interface', specVal2: 'NVMe' },
   ]);
   const [submitting, setSubmitting] = useState(false);
 
-  const fetchAllData = async () => {
+  const fetchSessionAndData = async () => {
     setLoading(true);
     try {
-      const [compRes, claimsRes] = await Promise.all([
-        fetch(`${API_BASE}/components`),
-        fetch(`${API_BASE}/claims/${DEMO_BUYER_ID}`),
+      const [meRes, compRes] = await Promise.all([
+        fetch(`${API_BASE}/auth/me`, { credentials: 'include' }),
+        fetch(`${API_BASE}/components`, { credentials: 'include' }),
       ]);
 
-      const compData = await compRes.json();
-      if (compRes.ok && Array.isArray(compData)) {
-        setComponents(compData);
+      let activeUser: UserSession | null = null;
+      if (meRes.ok) {
+        const meData = await meRes.json();
+        activeUser = meData.user;
+        setUser(activeUser);
       } else {
-        setComponents([]);
+        setUser(null);
       }
 
-      if (claimsRes.ok) {
-        const claimsData = await claimsRes.json();
-        if (Array.isArray(claimsData)) setMyClaims(claimsData);
+      const compData = await compRes.json();
+      setComponents(compRes.ok && Array.isArray(compData) ? compData : []);
+
+      if (activeUser?.role === 'buyer') {
+        const claimsRes = await fetch(`${API_BASE}/claims/my`, { credentials: 'include' });
+        if (claimsRes.ok) {
+          const claimsData = await claimsRes.json();
+          setMyClaims(Array.isArray(claimsData) ? claimsData : []);
+        }
+      } else {
+        setMyClaims([]);
       }
     } catch {
-      setToast({ ok: false, message: 'Backend offline on localhost:5000.' });
+      setToast({ ok: false, message: 'Backend offline. Ensure Express server is running.' });
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchAllData();
+    fetchSessionAndData();
   }, []);
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthBusy(true);
+    setToast(null);
+    try {
+      const endpoint = authTab === 'login' ? '/auth/login' : '/auth/register';
+      const payload =
+        authTab === 'login'
+          ? { email: authEmail, password: authPassword }
+          : { email: authEmail, password: authPassword, role: authRole };
+
+      const res = await fetch(`${API_BASE}${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+
+      if (res.ok) {
+        setAuthModalOpen(false);
+        setAuthEmail('');
+        setAuthPassword('');
+        setMode('browse');
+        setToast({
+          ok: true,
+          message: `Signed in as ${data.user.email} (${data.user.role.toUpperCase()}).`,
+        });
+        await fetchSessionAndData();
+      } else {
+        setToast({ ok: false, message: data.error || 'Authentication failed.' });
+      }
+    } catch {
+      setToast({ ok: false, message: 'Network error during authentication.' });
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const switchDemoPersona = async (role: 'buyer' | 'recycler') => {
+    setToast(null);
+    try {
+      const res = await fetch(`${API_BASE}/auth/demo`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ role }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setMode(role === 'recycler' ? 'intake' : 'browse');
+        setToast({
+          ok: true,
+          message: `Active RBAC Session: ${data.user.email} [${data.user.role.toUpperCase()}]`,
+        });
+        await fetchSessionAndData();
+      } else {
+        setToast({ ok: false, message: data.error || 'Could not switch demo persona.' });
+      }
+    } catch {
+      setToast({ ok: false, message: 'Backend unreachable.' });
+    }
+  };
+
+  const handleLogout = async () => {
+    await fetch(`${API_BASE}/auth/logout`, { method: 'POST', credentials: 'include' });
+    setUser(null);
+    setMyClaims([]);
+    setMode('browse');
+    setToast({ ok: true, message: 'Signed out.' });
+  };
 
   const categories = useMemo(() => {
     const unique = Array.from(new Set(components.map((c) => c.component_category.toUpperCase())));
     return ['ALL', ...unique];
   }, [components]);
 
-  // Reset category filter if the last item in that category was claimed
   useEffect(() => {
     if (selectedCategory !== 'ALL' && !categories.includes(selectedCategory)) {
       setSelectedCategory('ALL');
@@ -203,6 +301,7 @@ export default function ReclaimShowcase() {
         !q ||
         item.brand?.toLowerCase().includes(q) ||
         item.model?.toLowerCase().includes(q) ||
+        item.facility_name?.toLowerCase().includes(q) ||
         item.component_category.toLowerCase().includes(q) ||
         JSON.stringify(item.specifications).toLowerCase().includes(q);
       return catOk && textOk;
@@ -220,27 +319,40 @@ export default function ReclaimShowcase() {
   );
 
   const claimComponent = async (item: ComponentItem) => {
+    if (!user) {
+      setAuthModalOpen(true);
+      setToast({ ok: false, message: 'Sign in as a Buyer to reserve salvaged components.' });
+      return;
+    }
+    if (user.role !== 'buyer') {
+      setToast({
+        ok: false,
+        message: 'RBAC Restriction: Recycler accounts cannot reserve parts. Switch to Buyer.',
+      });
+      return;
+    }
+
     setBusyId(item.id);
     setToast(null);
     try {
       const res = await fetch(`${API_BASE}/claim`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ componentId: item.id, buyerId: DEMO_BUYER_ID }),
+        credentials: 'include',
+        body: JSON.stringify({ componentId: item.id }),
       });
       const data = await res.json();
 
       if (res.ok) {
         setToast({
           ok: true,
-          message: `Reserved ${item.component_category} (${item.brand} ${item.model}) — Pickup Ticket #${item.id.slice(0, 8)} created.`,
+          message: `Reserved ${item.component_category} (${item.brand} ${item.model}) — 48h Pickup Pass #${item.id.slice(0, 8)} issued.`,
           showViewLink: true,
         });
-        await fetchAllData();
+        await fetchSessionAndData();
       } else {
         setToast({ ok: false, message: data.error || 'Component already claimed.' });
-        // Re-sync in case another session claimed this component first
-        await fetchAllData();
+        await fetchSessionAndData();
       }
     } catch {
       setToast({ ok: false, message: 'Network error during allocation.' });
@@ -255,6 +367,7 @@ export default function ReclaimShowcase() {
     try {
       const res = await fetch(`${API_BASE}/claims/${claim.claim_id}/complete`, {
         method: 'POST',
+        credentials: 'include',
       });
       const data = await res.json();
       if (res.ok) {
@@ -262,7 +375,7 @@ export default function ReclaimShowcase() {
           ok: true,
           message: `Handover verified for ${claim.component_category} (${claim.brand} ${claim.model}). Ticket closed.`,
         });
-        await fetchAllData();
+        await fetchSessionAndData();
       } else {
         setToast({ ok: false, message: data.error || 'Could not complete pickup.' });
       }
@@ -279,6 +392,7 @@ export default function ReclaimShowcase() {
     try {
       const res = await fetch(`${API_BASE}/claims/${claim.claim_id}/cancel`, {
         method: 'POST',
+        credentials: 'include',
       });
       const data = await res.json();
       if (res.ok) {
@@ -286,7 +400,7 @@ export default function ReclaimShowcase() {
           ok: true,
           message: `Released ${claim.component_category} (${claim.brand} ${claim.model}) back to available pool.`,
         });
-        await fetchAllData();
+        await fetchSessionAndData();
       } else {
         setToast({ ok: false, message: data.error || 'Could not cancel reservation.' });
       }
@@ -341,12 +455,13 @@ export default function ReclaimShowcase() {
       const res = await fetch(`${API_BASE}/inventory`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({
-          recyclerId: DEMO_RECYCLER_ID,
           deviceType,
           brand: brand.trim(),
           model: model.trim(),
           condition: condition.trim(),
+          facilityName,
           components: formattedParts,
         }),
       });
@@ -355,11 +470,11 @@ export default function ReclaimShowcase() {
       if (res.ok) {
         setToast({
           ok: true,
-          message: `Added ${brand} ${model} (${formattedParts.length} components) to live pool.`,
+          message: `Logged ${brand} ${model} (${formattedParts.length} parts) at ${facilityName}.`,
         });
         setBrand('');
         setModel('');
-        await fetchAllData();
+        await fetchSessionAndData();
         setMode('browse');
       } else {
         setToast({ ok: false, message: data.error || 'Failed to log device.' });
@@ -373,8 +488,66 @@ export default function ReclaimShowcase() {
 
   return (
     <div className="min-h-screen pb-28">
+      {/* TOP RBAC & SESSION BAR */}
+      <div className="border-b border-[#E2E0D8] bg-white/80 backdrop-blur-sm">
+        <div className="max-w-6xl mx-auto px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 font-mono text-xs">
+          <div className="flex items-center gap-3">
+            {user ? (
+              <>
+                <span
+                  className={`px-2 py-0.5 font-semibold uppercase border ${
+                    user.role === 'recycler'
+                      ? 'bg-[#FEF6E7] text-[#92580C] border-[#F6D59B]'
+                      : 'bg-[#E6F4EE] text-[#144D36] border-[#B4DFCC]'
+                  }`}
+                >
+                  {user.role}
+                </span>
+                <span className="text-[#18221E]">{user.email}</span>
+              </>
+            ) : (
+              <span className="text-[#5E6D66]">GUEST SESSION // PUBLIC CATALOG VIEW</span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => switchDemoPersona('buyer')}
+              className="px-2.5 py-1 border border-[#E2E0D8] hover:border-[#1F6E4E] text-[#5E6D66] hover:text-[#18221E] cursor-pointer"
+            >
+              Demo Buyer
+            </button>
+            <button
+              type="button"
+              onClick={() => switchDemoPersona('recycler')}
+              className="px-2.5 py-1 border border-[#E2E0D8] hover:border-[#1F6E4E] text-[#5E6D66] hover:text-[#18221E] cursor-pointer"
+            >
+              Demo Recycler
+            </button>
+            {user ? (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="px-2.5 py-1 bg-[#18221E] text-white hover:bg-[#962812] cursor-pointer"
+              >
+                Logout
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="px-3 py-1 bg-[#1F6E4E] text-white font-semibold cursor-pointer"
+              >
+                Sign In / Register
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* MINIMALIST EDITORIAL TITLE + COMMAND BAR */}
-      <div className="max-w-6xl mx-auto px-6 pt-12 pb-8">
+      <div className="max-w-6xl mx-auto px-6 pt-10 pb-8">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
           <div>
             <div className="flex items-center gap-2.5 font-mono text-xs text-[#5E6D66] mb-2">
@@ -401,16 +574,18 @@ export default function ReclaimShowcase() {
               </span>
               <span className="text-xs text-[#5E6D66] ml-2">IN STOCK</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setMode('reserved')}
-              className="text-left group cursor-pointer"
-            >
-              <span className="text-3xl font-bold text-[#1F6E4E] group-hover:underline">
-                {myClaims.length}
-              </span>
-              <span className="text-xs text-[#5E6D66] ml-2">RESERVED</span>
-            </button>
+            {user?.role === 'buyer' && (
+              <button
+                type="button"
+                onClick={() => setMode('reserved')}
+                className="text-left group cursor-pointer"
+              >
+                <span className="text-3xl font-bold text-[#1F6E4E] group-hover:underline">
+                  {myClaims.length}
+                </span>
+                <span className="text-xs text-[#5E6D66] ml-2">RESERVED</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -423,7 +598,7 @@ export default function ReclaimShowcase() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Type DDR4, NVMe, Dell, 8GB..."
+                placeholder="Type DDR4, NVMe, Dell, Sector-62..."
                 className="w-full py-2 text-sm bg-transparent text-[#18221E] focus:outline-none placeholder:text-[#98A29D]"
               />
               {search && (
@@ -456,7 +631,7 @@ export default function ReclaimShowcase() {
           </div>
         )}
 
-        {/* INLINE NOTIFICATION WITH DIRECT LINK TO RESERVED VIEW */}
+        {/* INLINE NOTIFICATION */}
         {toast && (
           <div
             className={`mt-4 px-4 py-3 font-mono text-xs flex flex-wrap items-center justify-between gap-3 border ${
@@ -505,29 +680,19 @@ export default function ReclaimShowcase() {
               </p>
               <p className="text-sm text-[#5E6D66] mb-6">
                 {components.length === 0
-                  ? 'Use the bottom dock to log dismantled hardware into the exchange.'
+                  ? 'Switch to a Recycler session to log dismantled hardware into the exchange.'
                   : 'Try clearing your search query or switching category filters.'}
               </p>
-              {components.length === 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setMode('intake')}
-                  className="bg-[#1F6E4E] text-white px-5 py-2.5 font-mono text-xs font-semibold uppercase tracking-wider cursor-pointer"
-                >
-                  + Log Hardware Batch
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearch('');
-                    setSelectedCategory('ALL');
-                  }}
-                  className="bg-[#18221E] text-white px-5 py-2.5 font-mono text-xs font-semibold uppercase tracking-wider cursor-pointer"
-                >
-                  Reset Filters
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setSelectedCategory('ALL');
+                }}
+                className="bg-[#18221E] text-white px-5 py-2.5 font-mono text-xs font-semibold uppercase tracking-wider cursor-pointer"
+              >
+                Reset Filters
+              </button>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -560,7 +725,13 @@ export default function ReclaimShowcase() {
                         <span className="font-mono text-xs text-[#7D8B84]">({item.device_type})</span>
                       </p>
 
-                      <div className="mt-5 pt-4 border-t border-[#ECEAE2] flex flex-wrap gap-x-5 gap-y-2">
+                      {item.facility_name && (
+                        <p className="font-mono text-[11px] text-[#1F6E4E] mt-2">
+                          HUB: {item.facility_name}
+                        </p>
+                      )}
+
+                      <div className="mt-4 pt-4 border-t border-[#ECEAE2] flex flex-wrap gap-x-5 gap-y-2">
                         {Object.entries(item.specifications || {}).map(([k, v]) => (
                           <div key={k} className="font-mono text-xs">
                             <span className="text-[#7D8B84]">{k}: </span>
@@ -572,11 +743,17 @@ export default function ReclaimShowcase() {
 
                     <button
                       type="button"
-                      disabled={busyId === item.id}
+                      disabled={busyId === item.id || user?.role === 'recycler'}
                       onClick={() => claimComponent(item)}
                       className="w-full border-t border-[#E2E0D8] bg-[#FAF9F6] hover:bg-[#1F6E4E] hover:text-white hover:border-[#1F6E4E] disabled:opacity-50 py-3.5 px-6 font-mono text-xs font-semibold uppercase tracking-widest text-[#18221E] transition-colors flex items-center justify-between cursor-pointer"
                     >
-                      <span>{busyId === item.id ? 'LOCKING ROW...' : 'RESERVE COMPONENT'}</span>
+                      <span>
+                        {busyId === item.id
+                          ? 'LOCKING ROW...'
+                          : user?.role === 'recycler'
+                          ? 'RECYCLER VIEW ONLY'
+                          : 'RESERVE COMPONENT'}
+                      </span>
                       <span>→</span>
                     </button>
                   </article>
@@ -584,22 +761,19 @@ export default function ReclaimShowcase() {
               })}
             </div>
           )
-        ) : mode === 'reserved' ? (
-          /* BUYER RESERVED PICKUP TICKETS LEDGER (ACTIVE + COMPLETED) */
+        ) : mode === 'reserved' && user?.role === 'buyer' ? (
           <div className="space-y-8">
             <div className="bg-white border border-[#E2E0D8] shadow-[0_4px_20px_rgba(24,34,30,0.04)]">
               <div className="p-6 border-b border-[#ECEAE2] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div>
                   <span className="font-mono text-xs uppercase text-[#1F6E4E] font-semibold">
-                    Active Facility Holds ({pendingPickups.length})
+                    Active 48-Hour Facility Holds ({pendingPickups.length})
                   </span>
                   <h2 className="font-display text-2xl font-bold text-[#18221E] mt-0.5">
                     Pending Pickup Passes
                   </h2>
                 </div>
-                <span className="font-mono text-xs text-[#5E6D66]">
-                  BUYER: student@bennett.edu.in
-                </span>
+                <span className="font-mono text-xs text-[#5E6D66]">BUYER: {user.email}</span>
               </div>
 
               {pendingPickups.length === 0 ? (
@@ -625,19 +799,25 @@ export default function ReclaimShowcase() {
                       <div className="space-y-1.5">
                         <div className="flex flex-wrap items-center gap-3">
                           <span className="font-mono text-xs font-semibold px-2.5 py-0.5 border uppercase bg-[#FEF6E7] text-[#92580C] border-[#F6D59B]">
-                            PENDING PICKUP
+                            PENDING PICKUP (48H HOLD)
                           </span>
                           <span className="font-mono text-xs text-[#5E6D66]">
                             TICKET #{claim.claim_id.slice(0, 8)}
                           </span>
                           <span className="font-mono text-xs text-[#7D8B84]">
-                            • {new Date(claim.claimed_at).toLocaleString()}
+                            {new Date(claim.claimed_at).toLocaleString()}
                           </span>
                         </div>
 
                         <h3 className="font-display text-xl font-bold text-[#18221E] pt-0.5">
                           {claim.component_category} — {claim.brand} {claim.model}
                         </h3>
+
+                        {claim.facility_name && (
+                          <p className="font-mono text-xs text-[#1F6E4E]">
+                            PICKUP LOCATION: {claim.facility_name}
+                          </p>
+                        )}
 
                         <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-[#5E6D66]">
                           {Object.entries(claim.specifications || {}).map(([k, v]) => (
@@ -672,7 +852,6 @@ export default function ReclaimShowcase() {
               )}
             </div>
 
-            {/* COMPLETED HANDOVER HISTORY */}
             {completedPickups.length > 0 && (
               <div className="bg-white border border-[#E2E0D8] shadow-[0_4px_20px_rgba(24,34,30,0.03)]">
                 <div className="px-6 py-4 border-b border-[#ECEAE2] flex items-center justify-between">
@@ -703,15 +882,14 @@ export default function ReclaimShowcase() {
               </div>
             )}
           </div>
-        ) : (
-          /* CENTERED DISASSEMBLY INTAKE STUDIO */
+        ) : mode === 'intake' && user?.role === 'recycler' ? (
           <form
             onSubmit={handleIntake}
             className="bg-white border border-[#E2E0D8] p-6 md:p-10 max-w-3xl mx-auto shadow-[0_4px_20px_rgba(24,34,30,0.04)]"
           >
             <div className="border-b border-[#ECEAE2] pb-5 mb-6">
               <span className="font-mono text-xs uppercase text-[#1F6E4E] font-semibold">
-                Recycler Workbench
+                Recycler Workbench // {user.email}
               </span>
               <h2 className="font-display text-3xl font-bold text-[#18221E] mt-1">
                 Log Dismantled Unit
@@ -719,6 +897,23 @@ export default function ReclaimShowcase() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+              <div className="sm:col-span-2">
+                <label className="block font-mono text-xs text-[#5E6D66] mb-1.5">
+                  MUNICIPAL COLLECTION HUB
+                </label>
+                <select
+                  value={facilityName}
+                  onChange={(e) => setFacilityName(e.target.value)}
+                  className="w-full bg-[#F5F4EF] border border-[#E2E0D8] px-3 py-2.5 text-sm text-[#18221E] focus:outline-none focus:border-[#1F6E4E]"
+                >
+                  {FACILITIES.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label className="block font-mono text-xs text-[#5E6D66] mb-1.5">
                   DEVICE TYPE
@@ -857,10 +1052,107 @@ export default function ReclaimShowcase() {
               </button>
             </div>
           </form>
-        )}
+        ) : null}
       </main>
 
-      {/* FLOATING BOTTOM WORKBENCH DOCK */}
+      {/* AUTHENTICATION MODAL */}
+      {authModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleAuthSubmit}
+            className="bg-white border border-[#E2E0D8] w-full max-w-md p-6 md:p-8 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-[#ECEAE2] pb-4 mb-5">
+              <div className="flex gap-4 font-mono text-xs">
+                <button
+                  type="button"
+                  onClick={() => setAuthTab('login')}
+                  className={`pb-1 uppercase cursor-pointer ${
+                    authTab === 'login'
+                      ? 'font-bold text-[#1F6E4E] border-b-2 border-[#1F6E4E]'
+                      : 'text-[#5E6D66]'
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuthTab('register')}
+                  className={`pb-1 uppercase cursor-pointer ${
+                    authTab === 'register'
+                      ? 'font-bold text-[#1F6E4E] border-b-2 border-[#1F6E4E]'
+                      : 'text-[#5E6D66]'
+                  }`}
+                >
+                  Register
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(false)}
+                className="font-mono text-sm text-[#5E6D66] hover:text-[#18221E] cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block font-mono text-xs text-[#5E6D66] mb-1">EMAIL</label>
+                <input
+                  type="email"
+                  required
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="name@bennett.edu.in"
+                  className="w-full bg-[#F5F4EF] border border-[#E2E0D8] px-3 py-2 text-sm text-[#18221E]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-mono text-xs text-[#5E6D66] mb-1">PASSWORD</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  placeholder="Min 6 characters"
+                  className="w-full bg-[#F5F4EF] border border-[#E2E0D8] px-3 py-2 text-sm text-[#18221E]"
+                />
+              </div>
+
+              {authTab === 'register' && (
+                <div>
+                  <label className="block font-mono text-xs text-[#5E6D66] mb-1">ACCOUNT ROLE</label>
+                  <select
+                    value={authRole}
+                    onChange={(e) => setAuthRole(e.target.value as 'buyer' | 'recycler')}
+                    className="w-full bg-[#F5F4EF] border border-[#E2E0D8] px-3 py-2 text-sm text-[#18221E]"
+                  >
+                    <option value="buyer">Buyer / Student (Reserve Parts)</option>
+                    <option value="recycler">Municipal Recycler (Log Devices)</option>
+                  </select>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="w-full bg-[#1F6E4E] hover:bg-[#16523A] text-white py-2.5 font-mono text-xs font-semibold uppercase tracking-wider cursor-pointer"
+              >
+                {authBusy
+                  ? 'AUTHENTICATING...'
+                  : authTab === 'login'
+                  ? 'ENTER WORKBENCH'
+                  : 'CREATE ACCOUNT'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ROLE-AWARE FLOATING BOTTOM WORKBENCH DOCK */}
       <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40">
         <div className="bg-[#18221E] text-white p-1.5 flex items-center gap-1 shadow-[0_10px_28px_rgba(24,34,30,0.22)] border border-[#2C3B35]">
           <button
@@ -874,31 +1166,38 @@ export default function ReclaimShowcase() {
           >
             BROWSE ({components.length})
           </button>
+
+          {user?.role === 'buyer' && (
+            <button
+              type="button"
+              onClick={() => setMode('reserved')}
+              className={`px-4 py-2 font-mono text-xs transition-colors cursor-pointer ${
+                mode === 'reserved'
+                  ? 'bg-[#F5F4EF] text-[#18221E] font-semibold'
+                  : 'text-[#A3B3AC] hover:text-white'
+              }`}
+            >
+              RESERVED ({myClaims.length})
+            </button>
+          )}
+
+          {user?.role === 'recycler' && (
+            <button
+              type="button"
+              onClick={() => setMode('intake')}
+              className={`px-4 py-2 font-mono text-xs transition-colors cursor-pointer ${
+                mode === 'intake'
+                  ? 'bg-[#1F6E4E] text-white font-semibold'
+                  : 'text-[#A3B3AC] hover:text-white'
+              }`}
+            >
+              + LOG DEVICE
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => setMode('reserved')}
-            className={`px-4 py-2 font-mono text-xs transition-colors cursor-pointer ${
-              mode === 'reserved'
-                ? 'bg-[#F5F4EF] text-[#18221E] font-semibold'
-                : 'text-[#A3B3AC] hover:text-white'
-            }`}
-          >
-            RESERVED ({myClaims.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('intake')}
-            className={`px-4 py-2 font-mono text-xs transition-colors cursor-pointer ${
-              mode === 'intake'
-                ? 'bg-[#1F6E4E] text-white font-semibold'
-                : 'text-[#A3B3AC] hover:text-white'
-            }`}
-          >
-            + LOG DEVICE
-          </button>
-          <button
-            type="button"
-            onClick={fetchAllData}
+            onClick={fetchSessionAndData}
             title="Sync PostgreSQL"
             className="px-3 py-2 font-mono text-xs text-[#A3B3AC] hover:text-white border-l border-[#2C3B35] cursor-pointer"
           >
